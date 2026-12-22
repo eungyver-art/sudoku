@@ -1,0 +1,1715 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>스도쿠 풀이</title>
+<meta name="claude:search" content="스도쿠 게임 겸 풀이 도구입니다. 빈 판에 문제 숫자를 직접 입력해 게임을 시작하거나, 어려운 문제를 무작위로 만들어 새 게임을 할 수 있습니다. 내가 채운 답은 다른 색으로 보이고, 칸마다 예비 숫자 메모를 쓸 수 있으며, 하던 게임은 자동으로 저장되어 다시 불러올 수 있습니다. 힌트 보기(단독 후보부터 윙과 컬러링까지 기법을 하나씩 보여줌), 정답 확인, 횟수 제한 없는 되돌리기(처음으로)도 지원합니다. X윙, XY윙(Y윙), XYZ윙, 컬러링 기법을 연습하는 문제를 만들어 주고 시작할 때 기법 이론을 팝업으로 설명해 주며, 칸에 두 가지 색을 칠해 후보를 추적할 수 있습니다. 스도쿠 솔버, 스도쿠 퍼즐이라고도 부릅니다.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="color-scheme" content="only light">
+<meta name="supported-color-schemes" content="light">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+  /* Layout: one centered column. Board is the hero; phase bar above it, mode switch and number pad below it. */
+  :root {
+    --bg: #eceff3;
+    --surface: #fafbfc;
+    --fg: #1b2230;
+    --muted: #5d687a;
+    --line: #c9d0db;
+    --line-strong: #1b2230;
+    --accent: #2a5bd7;
+    --accent-fg: #ffffff;
+    --given: #1b2230;
+    --mine: #2a5bd7;
+    --solved: #1f7a6d;
+    --note: #8a5fb0;
+    --peer: #e3e9f4;
+    --sel: #cfdcf7;
+    --bad: #c2362b;
+    --bad-bg: #fbe4e1;
+    --col-a: #ffd98a;
+    --col-b: #f5b0d6;
+    --ring-a: #d98300;
+    --ring-b: #c0307f;
+    --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+    --font-body: "Inter", system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  }
+  /* 항상 밝은 화면 고정: 폰의 다크 모드나 브라우저 자동 반전이 적용되지 않도록 함 */
+  :root, :root[data-theme="dark"], :root[data-theme="light"] { color-scheme: only light; }
+  html { color-scheme: only light; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.5;
+    padding-block: 28px 40px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap { max-width: 500px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  h1 {
+    font-family: var(--font-display);
+    font-size: 1.75rem;
+    line-height: 1.2;
+    margin: 0;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  .lede { margin: 6px 0 0; color: var(--muted); font-size: 0.95rem; max-width: 52ch; }
+
+  .hud { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 0.9rem; color: var(--muted); min-height: 30px; }
+  .chip {
+    font-weight: 600;
+    font-size: 0.85rem;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+  .chip.play { background: var(--solved); color: var(--accent-fg); }
+  [data-theme="dark"] .chip.play { color: #0e1420; }
+
+  .board {
+    display: grid;
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    grid-template-rows: repeat(9, minmax(0, 1fr));
+    width: 100%;
+    max-width: 100%;
+    aspect-ratio: 1;
+    background: var(--surface);
+    border: 2.5px solid var(--line-strong);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .cell {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    min-height: 0;
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    background: transparent;
+    color: var(--given);
+    cursor: pointer;
+    outline: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .cell.cr2, .cell.cr5 { border-right: 2px solid var(--line-strong); }
+  .cell.cb2, .cell.cb5 { border-bottom: 2px solid var(--line-strong); }
+  .cell.cr8 { border-right: 0; }
+  .cell.cb8 { border-bottom: 0; }
+  .cell.peer { background: var(--peer); }
+  .cell.sel { background: var(--sel); }
+  .cell:focus-visible { box-shadow: inset 0 0 0 2.5px var(--accent); }
+  .board.memo .cell.sel { box-shadow: inset 0 0 0 2px var(--note); }
+
+  .v {
+    font-family: var(--font-display);
+    font-size: clamp(1.1rem, 5.6vw, 1.9rem);
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  .cell.given .v { color: var(--given); font-weight: 700; }
+  .cell.mine .v { color: var(--mine); font-weight: 500; }
+  .cell.solved .v { color: var(--solved); font-weight: 500; animation: pop .35s ease-out both; animation-delay: var(--d, 0ms); }
+  .cell.col-a { background: var(--col-a); }
+  .cell.col-b { background: var(--col-b); }
+  .cell.sel.col-a, .cell.sel.col-b { box-shadow: inset 0 0 0 3px var(--accent); }
+  .cell.bad { background: var(--bad-bg); }
+  .cell.bad .v { color: var(--bad); }
+  .n {
+    position: absolute;
+    inset: 2px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: clamp(0.5rem, 2.3vw, 0.78rem);
+    line-height: 1;
+    color: var(--note);
+    font-variant-numeric: tabular-nums;
+  }
+  .n span { display: grid; place-items: center; }
+  .cell.has-val .n { display: none; }
+  .n span.fd { color: var(--accent); font-weight: 700; }
+  .board.has-focus .n span:not(.fd) { opacity: .28; }
+  .cell:not(.has-val) .v { display: none; }
+  @keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .cell.solved .v { animation: none; } }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 0.85rem; color: var(--muted); }
+  .legend b { font-family: var(--font-display); font-size: 1rem; margin-right: 4px; }
+  .legend .g { color: var(--given); }
+  .legend .m { color: var(--mine); font-weight: 500; }
+  .legend .s { color: var(--solved); font-weight: 500; }
+  .legend .nt { color: var(--note); font-weight: 500; font-size: 0.8rem; }
+
+  .tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  .seg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+  .seg button { border: 0; border-radius: 0; min-height: 40px; background: transparent; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+
+  .pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+  .pad button { font-family: var(--font-display); font-size: 1.25rem; padding: 0; }
+  .pad button.erase { font-family: var(--font-body); font-size: 0.95rem; }
+  .pad button[aria-pressed="true"] { background: var(--sel); border-color: var(--accent); color: var(--fg); }
+
+  .practice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .practice .plabel { font-weight: 600; font-size: 0.9rem; color: var(--muted); margin-right: 4px; }
+  .practice button { min-height: 40px; padding: 0 14px; }
+  .modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+    padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+    background: rgba(10, 14, 22, 0.55); }
+  .modal[hidden] { display: none !important; }
+  .sheet { width: min(560px, 100%); max-height: 100%; overflow-y: auto; background: var(--surface); color: var(--fg);
+    border: 1.5px solid var(--line-strong); border-radius: 12px; padding: 20px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .sheet h2 { margin: 0; font-family: "Space Grotesk", "Inter", system-ui, sans-serif; font-size: 1.25rem; text-wrap: balance; }
+  .sheet .tl { margin: 0; font-weight: 600; color: var(--accent); }
+  .sheet h3 { margin: 4px 0 0; font-size: 0.8rem; letter-spacing: 0.06em; color: var(--muted); }
+  .sheet p, .sheet li { margin: 0; line-height: 1.6; font-size: 0.95rem; }
+  .sheet ol, .sheet ul { margin: 0; padding-left: 1.3em; display: flex; flex-direction: column; gap: 4px; }
+  .sheet .eg { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .sheet .go { align-self: flex-end; min-height: 44px; padding: 0 20px; }
+  .cell.h-a { box-shadow: inset 0 0 0 3px var(--ring-a) !important; }
+  .cell.h-b { box-shadow: inset 0 0 0 3px var(--ring-b) !important; }
+  .cell.p-pivot { box-shadow: inset 0 0 0 3px var(--accent) !important; }
+  .cell.p-wing { box-shadow: inset 0 0 0 3px var(--solved) !important; }
+  .cell.p-elim { box-shadow: inset 0 0 0 3px var(--bad) !important; }
+
+  .paintbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .paintbar button[aria-pressed="true"] { background: var(--sel); border-color: var(--accent); }
+  .swatch::before { content: ""; display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--ring-a); background: var(--col-a); }
+  .swatch.b::before { border-color: var(--ring-b); background: var(--col-b); }
+  .paintbar label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.9rem; color: var(--muted); }
+  .paintbar select {
+    font: inherit; min-height: 44px; padding: 0 10px; border-radius: 8px;
+    border: 1.5px solid var(--line); background: var(--surface); color: var(--fg);
+  }
+
+  .history { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .history button { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
+  .history .steps { margin-left: auto; font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  button {
+    font: inherit;
+    font-weight: 600;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 8px;
+    border: 1.5px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--line-strong); }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); flex: 1 1 140px; }
+  button.primary:hover { filter: brightness(1.07); }
+  button.quiet { min-height: 40px; font-weight: 500; font-size: 0.9rem; color: var(--muted); }
+
+  .status {
+    min-height: 3.2em;
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    font-size: 0.95rem;
+  }
+  .status.ok { border-color: var(--solved); }
+  .status.err { border-color: var(--bad); color: var(--bad); }
+  .status small { display: block; color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+  .hint { margin: 0; color: var(--muted); font-size: 0.85rem; }
+  .top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .top h1 { font-size: 1.4rem; white-space: nowrap; }
+  .top .hud { flex: 1 1 auto; min-width: 0; min-height: 0; }
+  .helpbtn { min-height: 36px; width: 36px; padding: 0; border-radius: 50%; flex: none; }
+  .sheet .lede { color: var(--fg); }
+  .actions.more { gap: 8px; }
+  .practice { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .practice.tools2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .practice.tools2[hidden] { display: none !important; }
+  .practice button { padding: 0 4px; }
+  .history { flex-wrap: nowrap; }
+  .history button { flex: 1 1 0; padding: 0 6px; white-space: nowrap; }
+  .history .steps { flex: none; }
+  .status { cursor: pointer; min-height: 0; }
+  .status:not(.open) { max-height: calc(3 * 1.5 * 0.95rem + 26px); overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent); }
+  @media (max-width: 520px) {
+    body { padding-block: 12px 24px; }
+    .wrap { gap: 10px; }
+    .legend { gap: 2px 12px; font-size: 0.8rem; }
+    .top .hud { gap: 0; }
+    #hudText { display: none; }
+    .history .steps { display: none; }
+    .top { justify-content: space-between; }
+    .top .hud { flex: 0 1 auto; margin-right: auto; }
+    .history button, .practice button, .quiet { min-height: 38px; padding: 0 10px; }
+    .practice, .history, .actions { gap: 6px; }
+    button { min-height: 42px; padding: 0 12px; }
+  }
+  kbd {
+    font-family: var(--font-body);
+    font-size: 0.8rem;
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--surface);
+  }
+</style>
+
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <h1>스도쿠 풀이</h1>
+    <div class="hud"><span class="chip" id="chip">문제 만들기</span><span id="hudText"></span></div>
+    <button type="button" class="quiet helpbtn" id="helpBtn" aria-label="사용법">?</button>
+  </header>
+
+  <div class="board" id="board" role="group" aria-label="스도쿠 판"></div>
+
+  <div class="tools" data-only="play">
+    <div class="seg" role="group" aria-label="입력 방식">
+      <button type="button" id="modeNum" aria-pressed="true">숫자</button>
+      <button type="button" id="modeMemo" aria-pressed="false">메모</button>
+      <button type="button" id="modeColor" aria-pressed="false">색칠</button>
+    </div>
+    <button type="button" class="quiet" id="clearNotesBtn">메모 모두 지우기</button>
+  </div>
+
+  <div class="pad" id="pad" aria-label="숫자 패드"></div>
+
+  <div class="paintbar" id="paintBar" role="group" aria-label="색칠 도구" hidden>
+    <button type="button" class="swatch a" id="brushA" aria-pressed="true">A색</button>
+    <button type="button" class="swatch b" id="brushB" aria-pressed="false">B색</button>
+    <button type="button" id="brushOff" aria-pressed="false">지우개</button>
+    <label>강조 숫자
+      <select id="focusSel" aria-label="강조할 후보 숫자">
+        <option value="0">끔</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+        <option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option>
+      </select>
+    </label>
+    <button type="button" class="quiet" id="clearColors">색 모두 지우기</button>
+  </div>
+
+  <div class="history" role="group" aria-label="되돌리기">
+    <button type="button" id="histBack" aria-label="뒤로">← 뒤로</button>
+    <button type="button" id="histFwd" aria-label="앞으로">앞으로 →</button>
+    <button type="button" id="histStart">처음으로</button>
+    <span class="steps" id="steps"></span>
+  </div>
+
+  <div class="actions">
+    <button class="primary" id="mainBtn" type="button" data-only="setup">게임 시작</button>
+    <button id="newBtn" type="button">새 게임</button>
+    <button id="loadBtn" type="button">불러오기</button>
+  </div>
+  <div class="actions">
+    <button id="tipBtn" type="button" data-only="play">힌트 보기</button>
+    <button class="quiet" id="solveBtn" type="button">정답 확인</button>
+    <button class="quiet" id="moreBtn" type="button" aria-expanded="false" aria-controls="morePanel">더보기 ▾</button>
+  </div>
+  <div class="actions more" id="morePanel" hidden>
+    <button class="quiet" id="undoBtn" type="button">풀이만 지우기</button>
+    <button class="quiet" id="mineBtn" type="button" data-only="play">내 답 지우기</button>
+    <button class="quiet" id="redoBtn" type="button" data-only="play">문제 다시 만들기</button>
+    <button class="quiet" id="clearBtn" type="button">모두 지우기</button>
+  </div>
+
+  <div class="practice" role="group" aria-label="기법 연습">
+    <button type="button" data-wing="x">X윙</button>
+    <button type="button" data-wing="xy">XY윙</button>
+    <button type="button" data-wing="xyz">XYZ윙</button>
+    <button type="button" data-wing="color">컬러링</button>
+  </div>
+
+  <div class="practice tools2" id="practiceTools" hidden>
+    <button type="button" class="quiet" id="hintBtn" data-only="play" disabled>패턴 보기</button>
+    <button type="button" class="quiet" id="theoryBtn">기법 설명</button>
+  </div>
+
+  <p class="status" id="status" role="status" aria-live="polite">빈 판이에요. 문제 숫자를 입력하거나, 새 게임으로 어려운 문제를 시작하세요.</p>
+</main>
+
+<template id="helpTpl">
+  <h3>색 안내</h3><p class="legend" aria-label="색 안내"><span class="g"><b>5</b>문제 숫자</span><span class="m"><b>5</b>내가 채운 답</span><span class="s"><b>5</b>풀이</span><span class="nt"><b>5</b>메모</span>
+  </p>
+  <p class="lede">빈 판에 문제 숫자를 직접 입력하고 게임 시작을 누르거나, 새 게임으로 어려운 문제를 무작위로 받아 풀어 보세요.</p>
+  <h3>상태 안내</h3><p class="hint">판 아래 안내 글이 길면 세 줄까지만 보여요. 글을 누르면 전체가 펼쳐져요.</p>
+  <h3>힌트 보기</h3><p class="hint">힌트 보기는 지금 판에서 찾을 수 있는 기법을 하나씩 패턴으로 보여줘요. 단독 후보, 숨은 단독, X윙, XY윙(Y윙), XYZ윙, 컬러링 순서이고, 누를 때마다 다음 기법으로 넘어가요. 같은 기법이 여러 군데 있으면 모두 차례로 보여주고(단독 후보와 숨은 단독은 각각 3개, 나머지는 5개까지), 마지막 다음에 한 번 더 누르면 힌트가 닫혀요. 같은 줄에서 두 칸이 한 쌍을 이루는 페어나 포인팅 같은 기법은 아직 찾지 않아요.</p>
+  <h3>기법 연습</h3><p class="hint">기법 연습은 숫자가 많이 채워진 판에서 시작해요. 단독 후보, 포인팅, 페어, 트리플처럼 단순한 방법으로 지울 수 있는 후보는 미리 지워 두고, 연습하는 기법으로만 더 지울 수 있게 만들어요. 패턴을 찾아 지울 후보를 지워 보세요. 패턴 보기에서 파란 테두리는 중심, 초록은 날개(X윙은 네 모서리), 빨강은 후보를 지울 칸이에요. XY윙은 Y윙이라고도 불러요. 컬러링은 한 숫자의 후보가 두 칸뿐인 줄을 따라 A색과 B색을 번갈아 칠하는 연습이에요. 색칠 모드에서 칸을 누르면 칠해지고 같은 색을 다시 누르면 지워져요. 키보드는 1(A색), 2(B색), 스페이스(칠하기), Backspace(색 지우기)예요. 패턴 보기에서는 주황 테두리가 A색, 분홍 테두리가 B색이에요.</p>
+  <h3>입력과 저장</h3><p class="hint">칸을 선택하고 <kbd>1</kbd>~<kbd>9</kbd>를 입력하세요. 게임 중에는 <kbd>N</kbd>으로 숫자와 메모를 전환하고, <kbd>Shift</kbd>+숫자는 반대 방식으로 한 번만 입력해요. 방향키로 이동하고 <kbd>Backspace</kbd>로 지웁니다. <kbd>Ctrl</kbd>+<kbd>Z</kbd>는 뒤로, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>는 앞으로예요. 게임 중에는 자동으로 저장돼요. 앱을 닫았다 열었다면 불러오기를 누르면 마지막 상태로 돌아와요. 저장은 지금 쓰는 이 브라우저에만 남아요.</p>
+</template>
+
+<div class="modal" id="theoryModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="theoryTitle">
+    <h2 id="theoryTitle"></h2>
+    <div id="theoryBody"></div>
+    <button type="button" class="go" id="theoryClose">연습 시작</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var SAVE_KEY = "sudoku-save-v1";
+  var TARGET_CLUES = 24;
+  var boardEl = document.getElementById("board");
+  var statusEl = document.getElementById("status");
+  var padEl = document.getElementById("pad");
+  var chipEl = document.getElementById("chip");
+  var hudText = document.getElementById("hudText");
+  var mainBtn = document.getElementById("mainBtn");
+  var solveBtn = document.getElementById("solveBtn");
+  var cells = [], valEls = [], noteEls = [];
+  var vals = new Array(81).fill(0);
+  var given = new Array(81).fill(false);
+  var solved = new Array(81).fill(false);
+  var notes = new Array(81).fill(0);
+  var colors = new Array(81).fill(0);
+  var paintMode = false, brush = 1, focusDigit = 0;
+  var sel = 0, memoMode = false, phase = "setup";
+
+  /* Board DOM: each cell holds one big value and a 3x3 grid of pencil marks. */
+  for (var i = 0; i < 81; i++) {
+    var r = Math.floor(i / 9), c = i % 9;
+    var el = document.createElement("div");
+    el.className = "cell cr" + c + " cb" + r;
+    el.tabIndex = i === 0 ? 0 : -1;
+    el.dataset.i = i;
+    var v = document.createElement("span");
+    v.className = "v";
+    var n = document.createElement("div");
+    n.className = "n";
+    n.setAttribute("aria-hidden", "true");
+    var spans = [];
+    for (var d = 1; d <= 9; d++) { var s = document.createElement("span"); n.appendChild(s); spans.push(s); }
+    el.appendChild(v);
+    el.appendChild(n);
+    boardEl.appendChild(el);
+    cells.push(el); valEls.push(v); noteEls.push(spans);
+  }
+
+  var padBtns = [];
+  for (var k = 1; k <= 9; k++) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = k;
+    b.dataset.d = k;
+    b.setAttribute("aria-pressed", "false");
+    b.setAttribute("aria-label", k + " 입력");
+    padEl.appendChild(b);
+    padBtns.push(b);
+  }
+  var eraseBtn = document.createElement("button");
+  eraseBtn.type = "button";
+  eraseBtn.className = "erase";
+  eraseBtn.textContent = "지우기";
+  padEl.appendChild(eraseBtn);
+
+  function setStatus(html, kind) {
+    statusEl.className = "status" + (kind ? " " + kind : "");
+    statusEl.innerHTML = html;
+  }
+
+  function count(fn) { var n = 0; for (var i = 0; i < 81; i++) if (fn(i)) n++; return n; }
+  function isMine(i) { return vals[i] && !given[i] && !solved[i]; }
+
+  function render(i) {
+    var el = cells[i], rc = (Math.floor(i / 9) + 1) + "행 " + (i % 9 + 1) + "열";
+    valEls[i].textContent = vals[i] ? vals[i] : "";
+    el.classList.toggle("has-val", !!vals[i]);
+    el.classList.toggle("given", !!vals[i] && given[i]);
+    el.classList.toggle("mine", !!isMine(i));
+    el.classList.toggle("solved", !!vals[i] && solved[i]);
+    el.classList.toggle("col-a", colors[i] === 1);
+    el.classList.toggle("col-b", colors[i] === 2);
+    var list = [];
+    for (var d = 1; d <= 9; d++) {
+      var on = (notes[i] >> d) & 1;
+      noteEls[i][d - 1].textContent = on ? d : "";
+      noteEls[i][d - 1].classList.toggle("fd", d === focusDigit);
+      if (on) list.push(d);
+    }
+    var kind = given[i] ? "문제 숫자 " : solved[i] ? "풀이 " : "";
+    el.setAttribute("aria-label", rc + (colors[i] ? (colors[i] === 1 ? ", A색" : ", B색") : "") + (vals[i] ? ", " + kind + vals[i] : list.length ? ", 메모 " + list.join(" ") : ", 비어 있음"));
+  }
+
+  function updateHud() {
+    var g = count(function (i) { return vals[i] && given[i]; });
+    if (phase === "setup") {
+      chipEl.textContent = "문제 만들기";
+      chipEl.className = "chip";
+      hudText.textContent = "문제 숫자 " + g + "칸 · 다 입력하면 게임 시작을 누르세요";
+    } else {
+      var m = count(isMine);
+      chipEl.textContent = "게임 중";
+      chipEl.className = "chip play";
+      hudText.textContent = "문제 숫자 " + g + "칸 · 내가 채운 칸 " + m + "칸 · 남은 칸 " + count(function (i) { return !vals[i]; }) + "칸";
+    }
+  }
+
+  function refreshPad() {
+    padBtns.forEach(function (b) {
+      var d = +b.dataset.d;
+      var on = memoMode ? ((notes[sel] >> d) & 1) === 1 : vals[sel] === d;
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function markConflicts() {
+    var bad = false;
+    cells.forEach(function (el) { el.classList.remove("bad"); });
+    for (var i = 0; i < 81; i++) {
+      if (!vals[i]) continue;
+      var r = Math.floor(i / 9), c = i % 9, br = r - r % 3, bc = c - c % 3, clash = false;
+      for (var k = 0; k < 9 && !clash; k++) {
+        var a = r * 9 + k, d = k * 9 + c, e = (br + Math.floor(k / 3)) * 9 + bc + k % 3;
+        if ((a !== i && vals[a] === vals[i]) || (d !== i && vals[d] === vals[i]) || (e !== i && vals[e] === vals[i])) clash = true;
+      }
+      if (clash) { cells[i].classList.add("bad"); bad = true; }
+    }
+    return bad;
+  }
+
+  function select(i) {
+    cells[sel].tabIndex = -1;
+    sel = i;
+    cells[i].tabIndex = 0;
+    var r = Math.floor(i / 9), c = i % 9, br = r - r % 3, bc = c - c % 3;
+    cells.forEach(function (el, j) {
+      var jr = Math.floor(j / 9), jc = j % 9;
+      el.classList.toggle("sel", j === i);
+      el.classList.toggle("peer", j !== i && (jr === r || jc === c || (jr - jr % 3 === br && jc - jc % 3 === bc)));
+    });
+    refreshPad();
+  }
+
+  function syncModeUi() {
+    document.getElementById("modeNum").setAttribute("aria-pressed", !memoMode && !paintMode ? "true" : "false");
+    document.getElementById("modeMemo").setAttribute("aria-pressed", memoMode && !paintMode ? "true" : "false");
+    document.getElementById("modeColor").setAttribute("aria-pressed", paintMode ? "true" : "false");
+    boardEl.classList.toggle("memo", memoMode && !paintMode);
+    padEl.hidden = paintMode;
+    document.getElementById("paintBar").hidden = !paintMode;
+    document.getElementById("brushA").setAttribute("aria-pressed", brush === 1 ? "true" : "false");
+    document.getElementById("brushB").setAttribute("aria-pressed", brush === 2 ? "true" : "false");
+    document.getElementById("brushOff").setAttribute("aria-pressed", brush === 0 ? "true" : "false");
+  }
+  function setPaint(on, quiet) {
+    paintMode = on;
+    syncModeUi();
+    if (!quiet) setStatus("색칠 모드예요. 칸을 누르면 고른 색으로 칠해지고, 같은 색을 다시 누르면 지워져요.");
+  }
+  function setBrush(b) { brush = b; syncModeUi(); }
+  function paintCell(i) {
+    record(function () {
+      colors[i] = brush === 0 || colors[i] === brush ? 0 : brush;
+      render(i);
+    });
+  }
+  function setFocus(d) {
+    focusDigit = d;
+    boardEl.classList.toggle("has-focus", !!d);
+    document.getElementById("focusSel").value = String(d);
+    for (var i = 0; i < 81; i++) render(i);
+  }
+  function resetFocus() {
+    focusDigit = 0;
+    boardEl.classList.remove("has-focus");
+    document.getElementById("focusSel").value = "0";
+  }
+
+  function setMode(memo, quiet) {
+    memoMode = memo;
+    paintMode = false;
+    syncModeUi();
+    refreshPad();
+    if (!quiet) {
+      setStatus(memo
+        ? "메모 모드예요. 숫자를 누르면 예비 숫자가 켜지고, 같은 숫자를 다시 누르면 꺼져요."
+        : "숫자 모드예요. 누른 숫자가 칸에 들어가요.");
+    }
+  }
+
+  function setPhase(p) {
+    phase = p;
+    if (p === "setup") setMode(false, true);
+    document.querySelectorAll("[data-only]").forEach(function (el) { el.hidden = el.dataset.only !== p; });
+    solveBtn.textContent = "정답 확인";
+    updateHud();
+    refreshPad();
+  }
+
+  function checkDone() {
+    if (phase !== "play") return;
+    if (count(function (i) { return !vals[i]; }) > 0) return;
+    if (markConflicts()) return;
+    if (count(function (i) { return solved[i]; }) > 0) return;
+    setStatus("완성했어요. 모든 칸이 규칙에 맞게 채워졌어요.", "ok");
+  }
+
+  function afterChange() {
+    markConflicts();
+    refreshPad();
+    updateHud();
+    checkDone();
+  }
+
+  function enter(i, d, asNote) { record(function () { enterImpl(i, d, asNote); }); checkPattern(); }
+
+  function enterImpl(i, d, asNote) {
+    if (phase === "setup") {
+      if (vals[i] === d && given[i]) { vals[i] = 0; given[i] = false; }
+      else { vals[i] = d; given[i] = true; }
+      solved[i] = false; notes[i] = 0;
+      render(i); afterChange();
+      return;
+    }
+    if (given[i]) { setStatus("문제 숫자는 바꿀 수 없어요. 문제를 고치려면 문제 다시 만들기를 누르세요."); return; }
+    if (asNote) {
+      if (vals[i]) { setStatus("이미 숫자가 들어 있는 칸에는 메모를 쓸 수 없어요. 먼저 지워 주세요."); return; }
+      notes[i] ^= (1 << d);
+      render(i); refreshPad();
+      return;
+    }
+    if (vals[i] === d) vals[i] = 0;
+    else { vals[i] = d; notes[i] = 0; }
+    solved[i] = false;
+    render(i); afterChange();
+  }
+
+  function erase(i) { record(function () { eraseImpl(i); }); }
+
+  function eraseImpl(i) {
+    if (phase === "play" && given[i]) { setStatus("문제 숫자는 지울 수 없어요. 문제를 고치려면 문제 다시 만들기를 누르세요."); return; }
+    if (vals[i]) { vals[i] = 0; given[i] = false; solved[i] = false; }
+    else notes[i] = 0;
+    render(i); afterChange();
+  }
+
+  function stripSolved() {
+    for (var i = 0; i < 81; i++) if (solved[i]) { vals[i] = 0; solved[i] = false; render(i); }
+  }
+
+  function loadBoard(arr) {
+    resetFocus();
+    for (var i = 0; i < 81; i++) { vals[i] = arr[i]; given[i] = !!arr[i]; solved[i] = false; notes[i] = 0; colors[i] = 0; render(i); }
+    markConflicts();
+    clearPattern();
+  }
+
+  function shuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
+
+  /* Backtracking with bitmasks, always branching on the cell with the fewest candidates. */
+  function solve(board, limit, rand) {
+    var rows = new Array(9).fill(0), cols = new Array(9).fill(0), boxes = new Array(9).fill(0);
+    var b = board.slice(), first = null, cnt = 0, i;
+    for (i = 0; i < 81; i++) {
+      if (b[i]) {
+        var bit = 1 << b[i], r = Math.floor(i / 9), c = i % 9, x = Math.floor(r / 3) * 3 + Math.floor(c / 3);
+        rows[r] |= bit; cols[c] |= bit; boxes[x] |= bit;
+      }
+    }
+    function search() {
+      var best = -1, bestMask = 0, bestN = 10, j;
+      for (j = 0; j < 81; j++) {
+        if (b[j]) continue;
+        var r = Math.floor(j / 9), c = j % 9, x = Math.floor(r / 3) * 3 + Math.floor(c / 3);
+        var mask = ~(rows[r] | cols[c] | boxes[x]) & 0x3fe, n = 0, m = mask;
+        while (m) { n++; m &= m - 1; }
+        if (n < bestN) { bestN = n; best = j; bestMask = mask; if (n === 0) return false; if (n === 1) break; }
+      }
+      if (best < 0) {
+        cnt++;
+        if (!first) first = b.slice();
+        return cnt >= limit;
+      }
+      var rr = Math.floor(best / 9), cc = best % 9, xx = Math.floor(rr / 3) * 3 + Math.floor(cc / 3);
+      var order = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+      if (rand) shuffle(order);
+      for (var q = 0; q < 9; q++) {
+        var v = order[q], bit = 1 << v;
+        if (!(bestMask & bit)) continue;
+        b[best] = v; rows[rr] |= bit; cols[cc] |= bit; boxes[xx] |= bit;
+        if (search()) return true;
+        b[best] = 0; rows[rr] &= ~bit; cols[cc] &= ~bit; boxes[xx] &= ~bit;
+      }
+      return false;
+    }
+    search();
+    return { count: cnt, solution: first };
+  }
+
+  /* Does the puzzle fall to naked and hidden singles alone? Used to keep new games from being too easy. */
+  var UNITS = [];
+  (function () {
+    for (var u = 0; u < 9; u++) {
+      var row = [], col = [], box = [];
+      for (var k = 0; k < 9; k++) {
+        row.push(u * 9 + k);
+        col.push(k * 9 + u);
+        box.push((Math.floor(u / 3) * 3 + Math.floor(k / 3)) * 9 + (u % 3) * 3 + k % 3);
+      }
+      UNITS.push(row, col, box);
+    }
+  })();
+
+  function solvedBySingles(board) {
+    var b = board.slice();
+    for (;;) {
+      var rows = new Array(9).fill(0), cols = new Array(9).fill(0), boxes = new Array(9).fill(0), cand = new Array(81).fill(0), i;
+      for (i = 0; i < 81; i++) {
+        if (b[i]) { var bit = 1 << b[i]; rows[Math.floor(i / 9)] |= bit; cols[i % 9] |= bit; boxes[Math.floor(i / 27) * 3 + Math.floor((i % 9) / 3)] |= bit; }
+      }
+      for (i = 0; i < 81; i++) {
+        if (!b[i]) cand[i] = ~(rows[Math.floor(i / 9)] | cols[i % 9] | boxes[Math.floor(i / 27) * 3 + Math.floor((i % 9) / 3)]) & 0x3fe;
+      }
+      var placed = false;
+      for (i = 0; i < 81 && !placed; i++) {
+        var m = cand[i];
+        if (m && (m & (m - 1)) === 0) { b[i] = 31 - Math.clz32(m); placed = true; }
+      }
+      for (var u = 0; u < 27 && !placed; u++) {
+        for (var d = 1; d <= 9 && !placed; d++) {
+          var bt = 1 << d, hits = 0, at = -1, has = false;
+          for (var q = 0; q < 9; q++) {
+            var idx = UNITS[u][q];
+            if (b[idx] === d) { has = true; break; }
+            if (cand[idx] & bt) { hits++; at = idx; }
+          }
+          if (!has && hits === 1) { b[at] = d; placed = true; }
+        }
+      }
+      if (!placed) break;
+    }
+    return b.indexOf(0) < 0;
+  }
+
+  function generateHard() {
+    var puzzle = null;
+    for (var tries = 0; tries < 30; tries++) {
+      var full = solve(new Array(81).fill(0), 1, true).solution;
+      var p = full.slice(), clues = 81;
+      var order = shuffle(Array.apply(null, { length: 81 }).map(function (_, i) { return i; }));
+      for (var q = 0; q < 81 && clues > TARGET_CLUES; q++) {
+        var idx = order[q], keep = p[idx];
+        p[idx] = 0;
+        if (solve(p, 2).count !== 1) p[idx] = keep; else clues--;
+      }
+      puzzle = p;
+      if (!solvedBySingles(p)) break;
+    }
+    return puzzle;
+  }
+
+  /* ---------- Wing practice: pattern finding and puzzle generation ---------- */
+  var KIND_NAME = { single: "단독 후보", hidden: "숨은 단독", x: "X윙", xy: "XY윙", xyz: "XYZ윙", color: "컬러링" };
+  function pR(i) { return Math.floor(i / 9); }
+  function pC(i) { return i % 9; }
+  function pBx(i) { return Math.floor(i / 27) * 3 + Math.floor((i % 9) / 3); }
+  function sees(a, b) { return a !== b && (pR(a) === pR(b) || pC(a) === pC(b) || pBx(a) === pBx(b)); }
+  function pop(m) { var n = 0; while (m) { n++; m &= m - 1; } return n; }
+  function digitsOf(m) { var o = []; for (var d = 1; d <= 9; d++) if (m & (1 << d)) o.push(d); return o; }
+  function nm(i) { return (pR(i) + 1) + "행 " + (pC(i) + 1) + "열"; }
+  function boxOnly(a, b) { return pBx(a) === pBx(b) && pR(a) !== pR(b) && pC(a) !== pC(b); }
+  var PEERS = [];
+  (function () {
+    for (var i = 0; i < 81; i++) {
+      var l = [];
+      for (var j = 0; j < 81; j++) if (sees(i, j)) l.push(j);
+      PEERS.push(l);
+    }
+  })();
+
+  function candidatesOf(b) {
+    var rows = new Array(9).fill(0), cols = new Array(9).fill(0), boxes = new Array(9).fill(0), cand = new Array(81).fill(0), i;
+    for (i = 0; i < 81; i++) {
+      if (b[i]) { var bit = 1 << b[i]; rows[pR(i)] |= bit; cols[pC(i)] |= bit; boxes[pBx(i)] |= bit; }
+    }
+    for (i = 0; i < 81; i++) if (!b[i]) cand[i] = ~(rows[pR(i)] | cols[pC(i)] | boxes[pBx(i)]) & 0x3fe;
+    return cand;
+  }
+
+  /* Fill every naked and hidden single until nothing more falls out. What is left is the stuck position to practice on. */
+  function propagateSingles(board) {
+    var b = board.slice();
+    for (;;) {
+      var cand = candidatesOf(b), placed = false, i;
+      for (i = 0; i < 81 && !placed; i++) {
+        var m = cand[i];
+        if (m && (m & (m - 1)) === 0) { b[i] = 31 - Math.clz32(m); placed = true; }
+      }
+      for (var u = 0; u < 27 && !placed; u++) {
+        for (var d = 1; d <= 9 && !placed; d++) {
+          var bt = 1 << d, hits = 0, at = -1, has = false;
+          for (var q = 0; q < 9; q++) {
+            var idx = UNITS[u][q];
+            if (b[idx] === d) { has = true; break; }
+            if (cand[idx] & bt) { hits++; at = idx; }
+          }
+          if (!has && hits === 1) { b[at] = d; placed = true; }
+        }
+      }
+      if (!placed) return b;
+    }
+  }
+
+  function findX(cand) {
+    var out = [];
+    for (var d = 1; d <= 9; d++) {
+      var bt = 1 << d;
+      for (var orient = 0; orient < 2; orient++) {
+        var lines = [];
+        for (var l = 0; l < 9; l++) {
+          var pos = [];
+          for (var k = 0; k < 9; k++) { var ix0 = orient === 0 ? l * 9 + k : k * 9 + l; if (cand[ix0] & bt) pos.push(k); }
+          lines.push(pos);
+        }
+        for (var a = 0; a < 9; a++) {
+          if (lines[a].length !== 2) continue;
+          for (var b2 = a + 1; b2 < 9; b2++) {
+            if (lines[b2].length !== 2 || lines[b2][0] !== lines[a][0] || lines[b2][1] !== lines[a][1]) continue;
+            var cross = lines[a], elim = [], corners = [];
+            for (var ci = 0; ci < 2; ci++) {
+              for (var l2 = 0; l2 < 9; l2++) {
+                if (l2 === a || l2 === b2) continue;
+                var ix = orient === 0 ? l2 * 9 + cross[ci] : cross[ci] * 9 + l2;
+                if (cand[ix] & bt) elim.push(ix);
+              }
+            }
+            if (!elim.length) continue;
+            [a, b2].forEach(function (L) { cross.forEach(function (K) { corners.push(orient === 0 ? L * 9 + K : K * 9 + L); }); });
+            out.push({ kind: "x", digit: d, orient: orient, lines: [a, b2], cross: cross.slice(), pivot: null, wings: corners, elim: elim });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /* Y-wing and XY-wing are the same technique. */
+  function findY(cand) {
+    var out = [];
+    for (var p = 0; p < 81; p++) {
+      if (pop(cand[p]) !== 2) continue;
+      var ds = digitsOf(cand[p]), A = ds[0], B = ds[1], pe = PEERS[p];
+      for (var i1 = 0; i1 < pe.length; i1++) {
+        var q1 = pe[i1], m1 = cand[q1];
+        if (pop(m1) !== 2 || !(m1 & (1 << A)) || (m1 & (1 << B))) continue;
+        var Cd = digitsOf(m1 & ~(1 << A))[0], want2 = (1 << B) | (1 << Cd);
+        for (var i2 = 0; i2 < pe.length; i2++) {
+          var q2 = pe[i2];
+          if (q2 === q1 || cand[q2] !== want2) continue;
+          var elim = [];
+          for (var t = 0; t < 81; t++) {
+            if (t !== p && t !== q1 && t !== q2 && (cand[t] & (1 << Cd)) && sees(t, q1) && sees(t, q2)) elim.push(t);
+          }
+          if (!elim.length) continue;
+          out.push({ kind: "xy", digit: Cd, pivot: p, wings: [q1, q2], elim: elim, A: A, B: B, C: Cd });
+        }
+      }
+    }
+    return out;
+  }
+
+  function findXYZ(cand) {
+    var out = [];
+    for (var p = 0; p < 81; p++) {
+      if (pop(cand[p]) !== 3) continue;
+      var ds = digitsOf(cand[p]), pe = PEERS[p];
+      for (var zi = 0; zi < 3; zi++) {
+        var Z = ds[zi], rest = ds.filter(function (v) { return v !== Z; }), X = rest[0], Y = rest[1];
+        var wantA = (1 << X) | (1 << Z), wantB = (1 << Y) | (1 << Z);
+        for (var i1 = 0; i1 < pe.length; i1++) {
+          var q1 = pe[i1];
+          if (cand[q1] !== wantA) continue;
+          for (var i2 = 0; i2 < pe.length; i2++) {
+            var q2 = pe[i2];
+            if (cand[q2] !== wantB) continue;
+            var elim = [];
+            for (var t = 0; t < 81; t++) {
+              if (t !== p && t !== q1 && t !== q2 && (cand[t] & (1 << Z)) && sees(t, p) && sees(t, q1) && sees(t, q2)) elim.push(t);
+            }
+            if (elim.length) out.push({ kind: "xyz", digit: Z, pivot: p, wings: [q1, q2], elim: elim, X: X, Y: Y, Z: Z });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /* Single-digit coloring: link cells where the digit has exactly two homes in a row, column or box, then color the links A and B in turn. */
+  function findColoring(cand, loose) {
+    var out = [];
+    for (var d = 1; d <= 9; d++) {
+      var bt = 1 << d, adj = [], i, u;
+      for (i = 0; i < 81; i++) adj.push([]);
+      for (u = 0; u < 27; u++) {
+        var at = [];
+        for (var q = 0; q < 9; q++) if (cand[UNITS[u][q]] & bt) at.push(UNITS[u][q]);
+        if (at.length === 2) { adj[at[0]].push(at[1]); adj[at[1]].push(at[0]); }
+      }
+      var col = new Array(81).fill(-1);
+      for (var s0 = 0; s0 < 81; s0++) {
+        if (col[s0] !== -1 || !adj[s0].length) continue;
+        var comp = [s0], A = [], B = [], ok = true;
+        col[s0] = 0;
+        for (var h = 0; h < comp.length; h++) {
+          var c0 = comp[h];
+          (col[c0] === 0 ? A : B).push(c0);
+          for (var k = 0; k < adj[c0].length; k++) {
+            var nb = adj[c0][k];
+            if (col[nb] === -1) { col[nb] = 1 - col[c0]; comp.push(nb); }
+            else if (col[nb] === col[c0]) ok = false;
+          }
+        }
+        if (!ok || comp.length < (loose ? 4 : 6) || (!loose && (A.length < 2 || B.length < 2))) continue;
+        [[A, "A"], [B, "B"]].forEach(function (pair) {
+          var cs = pair[0], hit = null;
+          for (var x = 0; x < cs.length && !hit; x++) {
+            for (var y = x + 1; y < cs.length && !hit; y++) if (sees(cs[x], cs[y])) hit = [cs[x], cs[y]];
+          }
+          if (hit) out.push({ kind: "color", digit: d, rule: "wrap", color: pair[1], pair: hit, chainA: A.slice(), chainB: B.slice(), pivot: null, wings: [], elim: cs.slice() });
+        });
+        var inComp = {};
+        comp.forEach(function (c1) { inComp[c1] = true; });
+        var trap = [];
+        for (var t = 0; t < 81; t++) {
+          if (inComp[t] || !(cand[t] & bt)) continue;
+          var sa = false, sb = false;
+          for (var x2 = 0; x2 < A.length && !sa; x2++) if (sees(t, A[x2])) sa = true;
+          for (var y2 = 0; y2 < B.length && !sb; y2++) if (sees(t, B[y2])) sb = true;
+          if (sa && sb) trap.push(t);
+        }
+        if (trap.length) out.push({ kind: "color", digit: d, rule: "trap", chainA: A.slice(), chainB: B.slice(), pivot: null, wings: [], elim: trap });
+      }
+    }
+    return out;
+  }
+
+  function findPatterns(kind, cand, loose) {
+    if (kind === "color") return findColoring(cand, loose);
+    if (kind === "x") return findX(cand);
+    if (kind === "xyz") return findXYZ(cand);
+    return findY(cand);
+  }
+
+  function describePattern(pt) {
+    var elimNames = pt.elim.slice(0, 6).map(nm).join(", ") + (pt.elim.length > 6 ? " 외 " + (pt.elim.length - 6) + "칸" : "");
+    var head = KIND_NAME[pt.kind] + " · ";
+    var tail = "<small>지울 후보: " + pt.digit + " · 칸: " + elimNames + "</small>";
+    if (pt.kind === "single") {
+      return head + nm(pt.pivot) + "에는 숫자 " + pt.digit + "만 남아 있어요. 나머지 숫자는 모두 들어갈 수 없어요."
+        + "<small>넣을 숫자: " + pt.digit + " · 칸: " + nm(pt.pivot) + "</small>";
+    }
+    if (pt.kind === "hidden") {
+      return head + unitLabel(pt.unit) + "에서 숫자 " + pt.digit + " 후보가 남은 칸은 " + nm(pt.pivot) + " 하나뿐이에요. 그래서 이 칸에 " + pt.digit + " 숫자를 넣을 수 있어요."
+        + "<small>넣을 숫자: " + pt.digit + " · 칸: " + nm(pt.pivot) + "</small>";
+    }
+    if (pt.kind === "color") {
+      var intro = "숫자 " + pt.digit + " 후보가 정확히 두 칸뿐인 줄(가로줄, 세로줄, 3×3 칸)을 이어 가며 두 색으로 번갈아 칠하면 A색(노란색) "
+        + pt.chainA.length + "칸, B색(분홍색) " + pt.chainB.length + "칸이 나와요. 한 색은 정답이고 다른 색은 틀려요. ";
+      if (pt.rule === "wrap") {
+        return head + intro + (pt.color === "A" ? "A색(노란색)" : "B색(분홍색)") + " 칸 " + nm(pt.pair[0]) + "과 " + nm(pt.pair[1])
+          + "은 서로 볼 수 있어요. 한 줄에는 같은 숫자가 한 번만 들어가므로 이 색은 정답일 수 없어요. 그래서 이 색 칸 전부에서 " + pt.digit + " 후보를 지울 수 있어요." + tail;
+      }
+      return head + intro + "그런데 지울 칸은 A색 칸과 B색 칸을 모두 볼 수 있어요. 어느 쪽 색이 정답이어도 이 칸에는 들어갈 수 없으므로 "
+        + pt.digit + " 후보를 지울 수 있어요." + tail;
+    }
+    if (pt.kind === "x") {
+      var L = pt.orient === 0 ? ["행", "열"] : ["열", "행"];
+      return head + "숫자 " + pt.digit + " 후보가 " + (pt.lines[0] + 1) + L[0] + "과 " + (pt.lines[1] + 1) + L[0] + "에서 각각 "
+        + (pt.cross[0] + 1) + L[1] + ", " + (pt.cross[1] + 1) + L[1] + " 두 곳에만 남아 있어요. 그러면 " + (pt.cross[0] + 1) + L[1] + "과 "
+        + (pt.cross[1] + 1) + L[1] + "의 다른 칸에서는 " + pt.digit + " 후보를 지울 수 있어요." + tail;
+    }
+    if (pt.kind === "xyz") {
+      return head + "중심 " + nm(pt.pivot) + "의 후보는 " + pt.X + ", " + pt.Y + ", " + pt.Z + " 세 개예요. 날개는 " + nm(pt.wings[0]) + " (" + pt.X + ", " + pt.Z
+        + ")와 " + nm(pt.wings[1]) + " (" + pt.Y + ", " + pt.Z + ")예요. 이 세 칸 중 한 칸에는 반드시 " + pt.Z + " 숫자가 들어가요. 그래서 세 칸이 모두 보이는 칸에서 "
+        + pt.Z + " 후보를 지울 수 있어요." + tail;
+    }
+    return head + "중심 " + nm(pt.pivot) + "의 후보는 " + pt.A + ", " + pt.B + " 두 개예요. 날개는 " + nm(pt.wings[0]) + " (" + pt.A + ", " + pt.C
+      + ")와 " + nm(pt.wings[1]) + " (" + pt.B + ", " + pt.C + ")예요. 중심이 무엇이 되든 두 날개 중 한 칸에는 반드시 " + pt.C
+      + " 숫자가 들어가요. 그래서 두 날개가 모두 보이는 칸에서 " + pt.C + " 후보를 지울 수 있어요." + tail;
+  }
+
+  /* Focused practice: clear every candidate a player could clear with simple methods first (singles, pointing and claiming, pairs and triples),
+     so what is left on the board needs the technique being practiced. */
+  function cellsWith(cells, cand, bt) { return cells.filter(function (c) { return (cand[c] & bt) !== 0; }); }
+  function samePart(cs, f) { for (var k = 1; k < cs.length; k++) if (f(cs[k]) !== f(cs[0])) return false; return true; }
+  function pairsOf(a) { var o = []; for (var i = 0; i < a.length; i++) for (var j = i + 1; j < a.length; j++) o.push([a[i], a[j]]); return o; }
+  function triplesOf(a) { var o = []; for (var i = 0; i < a.length; i++) for (var j = i + 1; j < a.length; j++) for (var k = j + 1; k < a.length; k++) o.push([a[i], a[j], a[k]]); return o; }
+
+  function reduceSimple(board) { return reduceFrom(board.slice(), null); }
+  function reduceFrom(b, cand0) {
+    var cand = cand0 ? cand0.slice() : candidatesOf(b), i, u, d;
+    function place(ix, v) {
+      b[ix] = v; cand[ix] = 0;
+      var keep = ~(1 << v);
+      for (var k = 0; k < PEERS[ix].length; k++) cand[PEERS[ix][k]] &= keep;
+    }
+    function singles() {
+      var did = false, k;
+      for (k = 0; k < 81; k++) {
+        var m = cand[k];
+        if (!b[k] && m && (m & (m - 1)) === 0) { place(k, 31 - Math.clz32(m)); did = true; }
+      }
+      if (did) return true;
+      for (var uu = 0; uu < 27 && !did; uu++) {
+        for (var dd = 1; dd <= 9 && !did; dd++) {
+          var bt = 1 << dd, at = -1, n = 0, has = false;
+          for (var q = 0; q < 9; q++) {
+            var ix = UNITS[uu][q];
+            if (b[ix] === dd) { has = true; break; }
+            if (cand[ix] & bt) { n++; at = ix; }
+          }
+          if (!has && n === 1) { place(at, dd); did = true; }
+        }
+      }
+      return did;
+    }
+    function locked() {
+      var did = false;
+      for (var uu = 0; uu < 27; uu++) {
+        var t = uu % 3, nn = Math.floor(uu / 3);
+        for (var dd = 1; dd <= 9; dd++) {
+          var bt = 1 << dd, cs = cellsWith(UNITS[uu], cand, bt);
+          if (cs.length < 2) continue;
+          if (t === 2) {
+            [[pR, 0], [pC, 1]].forEach(function (pr) {
+              if (!samePart(cs, pr[0])) return;
+              var line = UNITS[pr[0](cs[0]) * 3 + pr[1]];
+              line.forEach(function (c) { if (pBx(c) !== nn && (cand[c] & bt)) { cand[c] &= ~bt; did = true; } });
+            });
+          } else if (samePart(cs, pBx)) {
+            UNITS[pBx(cs[0]) * 3 + 2].forEach(function (c) {
+              var inside = t === 0 ? pR(c) === nn : pC(c) === nn;
+              if (!inside && (cand[c] & bt)) { cand[c] &= ~bt; did = true; }
+            });
+          }
+        }
+      }
+      return did;
+    }
+    function naked(size) {
+      var did = false;
+      for (var uu = 0; uu < 27; uu++) {
+        var cells = UNITS[uu].filter(function (c) { return !b[c] && pop(cand[c]) >= 2 && pop(cand[c]) <= size; });
+        (size === 2 ? pairsOf(cells) : triplesOf(cells)).forEach(function (cb) {
+          var mask = 0;
+          cb.forEach(function (c) { mask |= cand[c]; });
+          if (pop(mask) !== size) return;
+          UNITS[uu].forEach(function (c) { if (!b[c] && cb.indexOf(c) < 0 && (cand[c] & mask)) { cand[c] &= ~mask; did = true; } });
+        });
+      }
+      return did;
+    }
+    function hidden(size) {
+      var did = false;
+      for (var uu = 0; uu < 27; uu++) {
+        var ds = [];
+        for (var dd = 1; dd <= 9; dd++) {
+          var n = cellsWith(UNITS[uu], cand, 1 << dd).length;
+          if (n >= 2 && n <= size) ds.push(dd);
+        }
+        (size === 2 ? pairsOf(ds) : triplesOf(ds)).forEach(function (cb) {
+          var mask = 0;
+          cb.forEach(function (x) { mask |= 1 << x; });
+          var union = UNITS[uu].filter(function (c) { return !b[c] && (cand[c] & mask); });
+          if (union.length !== size) return;
+          union.forEach(function (c) { if (cand[c] & ~mask) { cand[c] &= mask; did = true; } });
+        });
+      }
+      return did;
+    }
+    for (var guard = 0; guard < 300; guard++) {
+      if (singles() || locked() || naked(2) || hidden(2) || naked(3) || hidden(3)) continue;
+      break;
+    }
+    for (i = 0; i < 81; i++) if (!b[i] && !cand[i]) return null;
+    return { b: b, cand: cand };
+  }
+
+  /* A position is focused on a technique when every other technique finds nothing beyond what that technique already finds. */
+  var FAMILY = { x: ["x"], xy: ["xy"], xyz: ["xyz"], color: ["color"] };
+  function isolated(kind, cand) {
+    var mine = FAMILY[kind], T = {}, O = {};
+    ["x", "xy", "xyz", "color"].forEach(function (k) {
+      var into = mine.indexOf(k) >= 0 ? T : O;
+      findPatterns(k, cand, true).forEach(function (pt) { pt.elim.forEach(function (i) { into[i * 10 + pt.digit] = true; }); });
+    });
+    return Object.keys(O).every(function (key) { return T[key]; });
+  }
+
+  /* Can the whole puzzle be finished with the simple methods plus this technique (or, if allowed, any technique the hint button knows)?
+     Returns 2 when this technique alone is enough, 1 when other known techniques are needed too, 0 when it cannot be finished. */
+  function solvableWith(kind, red, anyTech) {
+    var b = red.b.slice(), cand = red.cand.slice(), usedOther = false;
+    var kinds = [kind];
+    if (anyTech) ["x", "xy", "xyz", "color"].forEach(function (k) { if (k !== kind) kinds.push(k); });
+    for (var round = 0; round < 80; round++) {
+      if (b.indexOf(0) < 0) return usedOther ? 1 : 2;
+      var did = false;
+      for (var ki = 0; ki < kinds.length && !did; ki++) {
+        findPatterns(kinds[ki], cand, true).forEach(function (pt) {
+          pt.elim.forEach(function (i) { if (cand[i] & (1 << pt.digit)) { cand[i] &= ~(1 << pt.digit); did = true; } });
+        });
+        if (did && ki > 0) usedOther = true;
+      }
+      if (!did) return 0;
+      var r = reduceFrom(b, cand);
+      if (!r) return 0;
+      b = r.b;
+      cand = r.cand;
+    }
+    return b.indexOf(0) < 0 ? (usedOther ? 1 : 2) : 0;
+  }
+  function solveNote(res, kind) {
+    if (res.solvable === 2) return " 단순한 방법과 " + KIND_NAME[kind] + "만으로 끝까지 풀 수 있는 문제예요.";
+    if (res.solvable === 1) return " 단순한 방법과 " + KIND_NAME[kind] + ", 그리고 힌트 보기가 알려주는 다른 기법으로 끝까지 풀 수 있는 문제예요.";
+    return " 이 문제는 다른 기법이 더 필요할 수 있어요.";
+  }
+
+  var MAX_BLANKS = 40, MIN_BLANKS = 10;
+  function testSnapshot(kind, p, full, wantFocus, solveMode) {
+    var red = reduceSimple(p);
+    if (!red) return null;
+    var blanks = 0, i;
+    for (i = 0; i < 81; i++) if (!red.b[i]) blanks++;
+    if (blanks < MIN_BLANKS || blanks > MAX_BLANKS) return null;
+    var pats = findPatterns(kind, red.cand);
+    if (!pats.length) return null;
+    if (wantFocus && !isolated(kind, red.cand)) return null;
+    var ok = solvableWith(kind, red, solveMode !== 2);
+    if (solveMode && !ok) return null;
+    return { board: red.b, cand: red.cand, pattern: pats[Math.floor(Math.random() * pats.length)], solution: full, solvable: ok };
+  }
+
+  /* One attempt: build a random solved grid, remove cells while the solution stays unique, and test the position at a few clue counts. */
+  function practiceAttempt(kind, wantFocus, solveMode) {
+    var full = solve(new Array(81).fill(0), 1, true).solution;
+    var p = full.slice(), clues = 81, si = 0, snaps = [34, 31, 29, 27, 25];
+    var order = shuffle(Array.apply(null, { length: 81 }).map(function (_, i) { return i; }));
+    for (var q = 0; q < 81 && clues > 24; q++) {
+      var idx = order[q], keep = p[idx];
+      p[idx] = 0;
+      if (solve(p, 2).count !== 1) { p[idx] = keep; continue; }
+      clues--;
+      while (si < snaps.length && clues <= snaps[si]) {
+        si++;
+        var hit = testSnapshot(kind, p, full, wantFocus, solveMode);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  var pattern = null, showPattern = false, practiceBusy = false, practiceKind = null, practiceSolution = null;
+  var hintBtn = document.getElementById("hintBtn");
+  var wingBtns = Array.prototype.slice.call(document.querySelectorAll("[data-wing]"));
+
+  function paintPattern() {
+    cells.forEach(function (el) { el.classList.remove("p-pivot", "p-wing", "p-elim", "h-a", "h-b"); });
+    hintBtn.disabled = !practiceKind;
+    document.getElementById("practiceTools").hidden = !practiceKind;
+    hintBtn.textContent = showPattern && pattern ? "패턴 숨기기" : "패턴 보기";
+    if (!pattern || !showPattern || phase !== "play") return;
+    if (pattern.pivot !== null) cells[pattern.pivot].classList.add("p-pivot");
+    pattern.wings.forEach(function (i) { cells[i].classList.add("p-wing"); });
+    (pattern.chainA || []).forEach(function (i) { cells[i].classList.add("h-a"); });
+    (pattern.chainB || []).forEach(function (i) { cells[i].classList.add("h-b"); });
+    pattern.elim.forEach(function (i) { cells[i].classList.add("p-elim"); });
+  }
+  function clearPattern() { pattern = null; showPattern = false; practiceKind = null; practiceSolution = null; paintPattern(); }
+
+  /* The hint always works from the notes as they are now, so after one pattern is done it can find the next one. */
+  function candFromNotes() {
+    var c = new Array(81).fill(0);
+    for (var i = 0; i < 81; i++) if (!vals[i]) c[i] = notes[i] & 0x3fe;
+    return c;
+  }
+  function aliveCell(pt, i) { return !vals[i] && ((notes[i] >> pt.digit) & 1) === 1; }
+  function adoptPattern(pt) { pt.elimAll = pt.elim.slice(); pt.announced = false; return pt; }
+  function livePatterns() {
+    if (!practiceKind) return [];
+    return findPatterns(practiceKind, candFromNotes(), true).filter(function (pt) {
+      return !practiceSolution || pt.elim.every(function (i) { return practiceSolution[i] !== pt.digit; });
+    });
+  }
+
+  function checkPattern() {
+    if (!pattern || pattern.announced || !pattern.elimAll || !pattern.elimAll.length || phase !== "play") return;
+    var d = pattern.digit;
+    for (var k = 0; k < pattern.elimAll.length; k++) if ((notes[pattern.elimAll[k]] >> d) & 1) return;
+    pattern.announced = true;
+    showPattern = false;
+    paintPattern();
+    var more = livePatterns().length;
+    setStatus("찾았어요! " + KIND_NAME[pattern.kind] + "으로 지울 수 있는 " + d + " 후보를 모두 지웠어요."
+      + (more ? "<small>이 판에는 같은 기법으로 지울 수 있는 후보가 더 남아 있어요. 패턴 보기를 누르면 다음 패턴을 보여줘요.</small>"
+              : "<small>이 기법으로 더 지울 후보는 없어요.</small>"), "ok");
+  }
+
+  var THEORY = {
+    x: { title: "X윙", line: "한 숫자가 직사각형 네 모서리에만 들어갈 수 있을 때, 그 줄 밖의 후보를 지워요.",
+      cond: "어떤 숫자 하나가 두 개의 가로줄에서 각각 딱 두 칸에만 후보이고, 그 칸들이 같은 두 세로줄에 있어요. (가로와 세로를 바꿔도 같아요.)",
+      why: "첫째 줄에서 숫자가 한쪽 모서리에 들어가면 둘째 줄에서는 반대쪽 모서리에 들어가요. 어느 쪽이든 두 세로줄은 네 모서리 안에서 그 숫자를 하나씩 차지해요.",
+      elim: "그 두 세로줄의 다른 칸(네 모서리가 아닌 칸)에서 그 숫자 후보를 지워요.",
+      steps: ["후보가 딱 두 칸뿐인 줄이 두 개 있고 열 위치가 같은 숫자를 찾아요.", "네 모서리를 확인해요. 파란 칸이 중심, 초록 칸이 날개, 빨간 칸이 지울 곳이에요.", "빨간 칸에서 그 숫자를 메모에서 지워요."] },
+    xy: { title: "XY윙 (Y윙)", line: "후보가 두 개뿐인 칸 세 개가 이어져서, 두 날개가 함께 보는 칸의 후보를 지워요.",
+      cond: "후보가 둘뿐인 칸 세 개가 있어요. 중심 칸은 {A,B}, 날개 하나는 {A,C}, 다른 날개는 {B,C}예요. 두 날개는 모두 중심 칸과 같은 줄이나 칸(3×3)에 있어야 해요.",
+      why: "중심이 A이면 {A,C} 날개는 C가 되고, 중심이 B이면 {B,C} 날개가 C가 돼요. 어느 쪽이든 두 날개 중 하나는 반드시 C예요.",
+      elim: "두 날개가 동시에 보는 칸에서 C 후보를 지워요. Y윙과 XY윙은 같은 기법의 다른 이름이에요.",
+      steps: ["후보가 둘뿐인 칸을 중심으로 잡아요.", "중심과 한 숫자씩 겹치는 날개 두 개를 찾아요. 두 날개가 공통으로 가진 숫자가 C예요.", "두 날개가 함께 보는 칸에서 C를 지워요."] },
+    xyz: { title: "XYZ윙", line: "XY윙과 비슷하지만 중심 칸의 후보가 세 개예요. 세 칸이 모두 보는 칸에서만 지울 수 있어요.",
+      cond: "중심 칸은 {X,Y,Z}, 날개 하나는 {X,Z}, 다른 날개는 {Y,Z}예요. 두 날개는 모두 중심 칸과 같은 줄이나 칸에 있어야 해요.",
+      why: "중심이 Z이면 Z는 중심에 있어요. 중심이 X이면 {X,Z} 날개가 Z가 되고, 중심이 Y이면 {Y,Z} 날개가 Z가 돼요. 어느 쪽이든 세 칸 중 하나는 Z예요.",
+      elim: "중심과 두 날개가 모두 동시에 보는 칸에서 Z 후보를 지워요. XY윙보다 지울 수 있는 칸이 적어요.",
+      steps: ["후보가 셋인 칸을 중심으로 잡아요.", "그 후보 중 두 개씩을 가진 날개 두 개를 찾아요. 세 칸이 모두 가진 숫자가 Z예요.", "세 칸이 함께 보는 칸에서 Z를 지워요."] },
+    color: { title: "컬러링 (단일 숫자)", line: "한 숫자의 후보를 두 색으로 번갈아 칠해, 틀린 색을 찾아내요.",
+      cond: "어떤 숫자가 한 줄(가로줄, 세로줄, 3×3 칸)에서 딱 두 칸에만 후보이면 둘 중 하나가 정답이에요. 이런 연결을 이어 가며 A색, B색을 번갈아 칠해요.",
+      why: "연결된 칸들은 한 색 전체가 정답이거나 다른 색 전체가 정답이에요. 두 경우를 함께 따져 보면 결론이 나는 칸이 생겨요.",
+      elim: "규칙 1: 같은 색 두 칸이 서로 보면 그 색은 오답이에요. 그 색 칸 전부에서 후보를 지워요. 규칙 2: 칠하지 않은 칸이 A색 칸과 B색 칸을 모두 보면, 어느 색이 정답이어도 그 칸은 숫자가 될 수 없어요. 그 후보를 지워요.",
+      steps: ["색칠 모드에서 강조 숫자 하나를 골라요.", "후보가 두 칸뿐인 줄을 따라 A, B색을 번갈아 칠해요.", "규칙 1이나 규칙 2에 걸리는 칸을 찾아 메모 모드에서 후보를 지워요."] }
+  };
+  var theoryModal = document.getElementById("theoryModal");
+  function showTheory(kind) {
+    var t = THEORY[kind];
+    if (!t) return;
+    document.getElementById("theoryTitle").textContent = t.title + " 이론";
+    document.getElementById("theoryClose").textContent = "연습 시작";
+    function esc(x) { return x; }
+    document.getElementById("theoryBody").innerHTML =
+      '<p class="tl">' + esc(t.line) + '</p>' +
+      '<h3>이런 모양일 때</h3><p>' + esc(t.cond) + '</p>' +
+      '<h3>왜 되는지</h3><p>' + esc(t.why) + '</p>' +
+      '<h3>지우는 방법</h3><p>' + esc(t.elim) + '</p>' +
+      '<h3>풀이 순서</h3><ol>' + t.steps.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + '</ol>' +
+      '<p class="eg">연습 판에서 <b>패턴 보기</b>를 누르면 파란 칸(중심), 초록 칸(날개), 빨간 칸(지울 곳)으로 이 모양을 보여 줘요. 이 설명은 <b>기법 설명</b> 버튼으로 다시 볼 수 있어요.</p>';
+    theoryModal.hidden = false;
+    document.getElementById("theoryClose").focus();
+  }
+  document.getElementById("theoryClose").dataset.label = "연습 시작";
+  function showHelp() {
+    document.getElementById("theoryTitle").textContent = "사용법";
+    document.getElementById("theoryBody").innerHTML = document.getElementById("helpTpl").innerHTML;
+    document.getElementById("theoryClose").textContent = "닫기";
+    theoryModal.hidden = false;
+    document.getElementById("theoryClose").focus();
+  }
+  document.getElementById("helpBtn").addEventListener("click", showHelp);
+  var moreBtn = document.getElementById("moreBtn"), morePanel = document.getElementById("morePanel");
+  moreBtn.addEventListener("click", function () {
+    morePanel.hidden = !morePanel.hidden;
+    moreBtn.setAttribute("aria-expanded", String(!morePanel.hidden));
+    moreBtn.textContent = morePanel.hidden ? "더보기 ▾" : "접기 ▴";
+  });
+  statusEl.addEventListener("click", function () { statusEl.classList.toggle("open"); });
+  function closeTheory() {
+    if (theoryModal.hidden) return;
+    theoryModal.hidden = true;
+    if (cells && cells[0]) cells[0].focus();
+  }
+  document.getElementById("theoryClose").addEventListener("click", closeTheory);
+  theoryModal.addEventListener("click", function (e) { if (e.target === theoryModal) closeTheory(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeTheory(); });
+  document.getElementById("theoryBtn").addEventListener("click", function () {
+    if (practiceKind) showTheory(practiceKind);
+    else setStatus("기법 연습 버튼(X윙, XY윙 등)을 먼저 눌러 주세요. 그 기법의 설명을 보여 드려요.");
+  });
+
+  function runPractice(kind) {
+    if (practiceBusy) return;
+    practiceBusy = true;
+    wingBtns.forEach(function (b) { b.disabled = true; });
+    setStatus(KIND_NAME[kind] + " 연습 문제를 만드는 중이에요…");
+    var t0 = performance.now();
+    (function step() {
+      var el = performance.now() - t0;
+      var res = practiceAttempt(kind, el < 6000, el < 3000 ? 2 : el < 12000 ? 1 : 0);
+      if (!res && performance.now() - t0 < 15000) { setTimeout(step, 0); return; }
+      practiceBusy = false;
+      wingBtns.forEach(function (b) { b.disabled = false; });
+      if (!res) { setStatus("조건에 맞는 문제를 찾지 못했어요. 한 번 더 눌러 주세요.", "err"); return; }
+      loadBoard(res.board);
+      for (var i = 0; i < 81; i++) if (!res.board[i]) { notes[i] = res.cand[i]; render(i); }
+      setPhase("play");
+      setMode(true, true);
+      resetTimeline();
+      pattern = adoptPattern(res.pattern);
+      practiceKind = kind;
+      practiceSolution = res.solution;
+      showPattern = false;
+      paintPattern();
+      select(0);
+      cells[0].focus();
+      var filled = res.board.filter(Boolean).length;
+      showTheory(kind);
+      if (kind === "color") {
+        setPaint(true, true);
+        setStatus("컬러링 연습 문제예요. 숫자 " + filled + "칸이 채워져 있고, 들어갈 수 있는 후보는 메모로 적어 뒀고, 단순한 방법으로 지울 수 있는 후보는 이미 지워 뒀어요." + solveNote(res, kind) + " 강조 숫자는 꺼져 있어요."
+          + "<small>색칠 모드예요. 강조 숫자를 골라 한 숫자씩 따라가며, 후보가 두 칸뿐인 줄을 이어 A색, B색을 번갈아 칠해 보세요. 그다음 메모 모드로 바꿔 지울 후보를 지우면 돼요. 막히면 패턴 보기를 누르세요. 패턴 보기는 해당 숫자를 강조해 줘요.</small>", "ok");
+        return;
+      }
+      setStatus(KIND_NAME[kind] + " 연습 문제예요. 숫자 " + filled + "칸이 채워져 있고, 들어갈 수 있는 후보는 메모로 적어 뒀고, 단순한 방법으로 지울 수 있는 후보는 이미 지워 뒀어요." + solveNote(res, kind) + ""
+        + "<small>메모 모드라서 숫자를 누르면 그 후보가 지워져요. 막히면 패턴 보기를 누르세요.</small>", "ok");
+    })();
+  }
+
+  function startGame() {
+    stripSolved();
+    if (markConflicts()) { setStatus("같은 숫자가 겹쳐 있어요. 빨갛게 표시된 칸을 먼저 고쳐 주세요.", "err"); return; }
+    var g = count(function (i) { return vals[i]; });
+    if (g === 0) { setStatus("문제 숫자를 먼저 입력해 주세요.", "err"); return; }
+    var res = solve(vals, 2);
+    if (res.count === 0) { setStatus("이 숫자 배치로는 답이 없어요. 입력한 숫자를 다시 확인해 주세요.", "err"); return; }
+    setPhase("play");
+    setStatus("게임을 시작했어요. 문제 숫자 " + g + "칸이 고정됐고, 지금부터 채우는 숫자는 파란색으로 보여요."
+      + (res.count > 1 ? "<small>이 문제는 답이 여러 개예요. 규칙에 맞게 채우면 완성으로 쳐요.</small>" : ""), "ok");
+  }
+
+  function newGame() {
+    setStatus("어려운 문제를 만드는 중이에요…");
+    setTimeout(function () {
+      var t0 = performance.now();
+      var p = generateHard();
+      var ms = performance.now() - t0;
+      loadBoard(p);
+      setPhase("play");
+      resetTimeline();
+      select(0);
+      cells[0].focus();
+      setStatus("새 게임을 시작했어요. 난이도는 어려움이에요."
+        + "<small>문제 숫자 " + p.filter(Boolean).length + "칸 · 만드는 데 " + (ms / 1000).toFixed(1) + "초</small>", "ok");
+    }, 30);
+  }
+
+  function onSolve() {
+    stripSolved();
+    var bad = markConflicts();
+    var fixed = 0, res, givenCount;
+    if (phase === "setup") {
+      if (bad) { setStatus("같은 숫자가 겹쳐 있어요. 빨갛게 표시된 칸을 먼저 고쳐 주세요.", "err"); return; }
+      givenCount = count(function (i) { return vals[i]; });
+      var t0 = performance.now();
+      res = solve(vals, 2);
+      var ms = performance.now() - t0;
+      if (res.count === 0) { setStatus("이 숫자 배치로는 답이 없어요. 입력한 숫자를 다시 확인해 주세요.", "err"); return; }
+      var order = 0;
+      for (var i = 0; i < 81; i++) {
+        if (!vals[i]) {
+          vals[i] = res.solution[i]; solved[i] = true;
+          cells[i].style.setProperty("--d", Math.min(order * 6, 500) + "ms");
+          render(i); order++;
+        }
+      }
+      afterChange();
+      var msg = res.count > 1
+        ? "해가 여러 개예요. 그중 하나를 보여드려요. 힌트가 " + givenCount + "개뿐이라 답이 하나로 정해지지 않았을 수 있어요."
+        : "풀었어요. 답은 하나뿐입니다.";
+      setStatus(msg + "<small>힌트 " + givenCount + "칸 · 채운 칸 " + (81 - givenCount) + "칸 · " + ms.toFixed(1) + "ms</small>", "ok");
+      return;
+    }
+    /* Play phase: keep my answers when they still lead to a solution, otherwise correct them from the given numbers. */
+    res = bad ? { count: 0 } : solve(vals, 2);
+    if (res.count === 0) {
+      var only = vals.map(function (v, i) { return given[i] ? v : 0; });
+      res = solve(only, 2);
+    }
+    if (res.count === 0) { setStatus("이 문제는 답이 없어요. 문제 다시 만들기로 숫자를 확인해 보세요.", "err"); return; }
+    var n = 0;
+    for (var j = 0; j < 81; j++) {
+      if (given[j] || vals[j] === res.solution[j]) continue;
+      if (vals[j]) fixed++;
+      vals[j] = res.solution[j]; solved[j] = true; notes[j] = 0;
+      cells[j].style.setProperty("--d", Math.min(n * 6, 500) + "ms");
+      render(j); n++;
+    }
+    afterChange();
+    setStatus("정답을 채웠어요." + (fixed ? " 틀린 칸 " + fixed + "개는 정답으로 바꿨어요." : " 내가 채운 답은 그대로 두었어요."), "ok");
+  }
+
+  /* History: every change is one step on a single timeline, so you can walk back one step at a time, to the start, or to the last save. */
+  var timeline = [], cursor = 0, savedIdx = null, startIdx = null;
+  var stepsEl = document.getElementById("steps");
+  var histBack = document.getElementById("histBack");
+  var histFwd = document.getElementById("histFwd");
+  var histStart = document.getElementById("histStart");
+
+  function snap() {
+    return { vals: vals.slice(), given: given.slice(), solved: solved.slice(), notes: notes.slice(), colors: colors.slice(), phase: phase };
+  }
+  function keyOf(s) {
+    return s.phase + "|" + s.vals.join("") + "|" + s.given.map(Number).join("") + "|" + s.solved.map(Number).join("") + "|" + s.notes.join(",") + "|" + s.colors.join("");
+  }
+  /* startIdx is the step where the game began: the puzzle with only its given numbers. */
+  var startLabel = "내가 만든 문제의 처음 상태로 돌아왔어요. 문제 숫자만 남았어요.";
+  function resetTimeline(withPuzzleStart) {
+    startLabel = "내가 만든 문제의 처음 상태로 돌아왔어요. 문제 숫자만 남았어요.";
+    var s = snap(), k = keyOf(s);
+    timeline = [];
+    if (withPuzzleStart) {
+      var p = {
+        vals: s.vals.map(function (v, i) { return s.given[i] ? v : 0; }),
+        given: s.given.slice(),
+        solved: new Array(81).fill(false),
+        notes: new Array(81).fill(0),
+        colors: new Array(81).fill(0),
+        phase: "play"
+      };
+      timeline.push({ s: p, k: keyOf(p) });
+    }
+    if (!timeline.length || timeline[0].k !== k) timeline.push({ s: s, k: k });
+    cursor = timeline.length - 1;
+    savedIdx = null;
+    startIdx = phase === "play" ? 0 : null;
+    updateHistoryUi();
+    autosave();
+  }
+  function record(fn) {
+    fn();
+    var cur = snap(), k = keyOf(cur);
+    if (k === timeline[cursor].k) return;
+    timeline.length = cursor + 1;
+    if (savedIdx !== null && savedIdx > cursor) savedIdx = null;
+    if (startIdx !== null && startIdx > cursor) startIdx = null;
+    timeline.push({ s: cur, k: k });
+    cursor++;
+    updateHistoryUi();
+    autosave();
+  }
+  function recorded(fn) { return function () { record(fn); }; }
+
+  function applySnap(s) {
+    for (var i = 0; i < 81; i++) {
+      vals[i] = s.vals[i]; given[i] = s.given[i]; solved[i] = s.solved[i]; notes[i] = s.notes[i]; colors[i] = s.colors[i];
+      render(i);
+    }
+    setPhase(s.phase);
+    markConflicts();
+    refreshPad();
+    updateHud();
+  }
+  function jump(idx, msg) {
+    if (idx < 0 || idx >= timeline.length || idx === cursor) return;
+    cursor = idx;
+    applySnap(timeline[idx].s);
+    updateHistoryUi();
+    setStatus(msg + "<small>걸음 " + cursor + " / " + (timeline.length - 1) + "</small>");
+  }
+  function startTarget() { return startIdx !== null && cursor >= startIdx ? startIdx : 0; }
+  function goBack() { jump(cursor - 1, "한 걸음 뒤로 돌아왔어요."); }
+  function goForward() { jump(cursor + 1, "한 걸음 앞으로 갔어요."); }
+  function updateHistoryUi() {
+    histBack.disabled = cursor === 0;
+    histStart.disabled = startTarget() === cursor;
+    histFwd.disabled = cursor >= timeline.length - 1;
+    stepsEl.textContent = "걸음 " + cursor + " / " + (timeline.length - 1);
+  }
+  histBack.addEventListener("click", goBack);
+  histFwd.addEventListener("click", goForward);
+  histStart.addEventListener("click", function () {
+    var t = startTarget();
+    jump(t, startIdx !== null && t === startIdx ? startLabel : "처음 상태로 돌아왔어요.");
+  });
+
+  /* Save and load: this browser only. */
+  var autoFailed = false;
+  function autosave() {
+    if (phase !== "play") return;
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ vals: vals, given: given, solved: solved, notes: notes, colors: colors, ts: Date.now() }));
+    } catch (e) {
+      if (!autoFailed) { autoFailed = true; setStatus("이 브라우저에서는 자동 저장이 안 돼요. 시크릿 창이거나 저장이 막혀 있을 수 있어요.", "err"); }
+    }
+  }
+
+  function fmtTime(ts) {
+    try { return new Date(ts).toLocaleString("ko-KR", { month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }); }
+    catch (e) { return ""; }
+  }
+
+  function loadGame() {
+    var raw = null, data = null;
+    try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { raw = null; }
+    if (!raw) { setStatus("불러올 게임이 없어요. 게임을 시작하면 자동으로 저장돼요.", "err"); return; }
+    try { data = JSON.parse(raw); } catch (e) { data = null; }
+    if (!data || !data.vals || data.vals.length !== 81) { setStatus("저장된 게임을 읽지 못했어요.", "err"); return; }
+    resetFocus();
+    for (var i = 0; i < 81; i++) {
+      vals[i] = data.vals[i] | 0;
+      given[i] = !!data.given[i];
+      solved[i] = !!data.solved[i];
+      notes[i] = data.notes[i] | 0;
+      colors[i] = data.colors ? data.colors[i] | 0 : 0;
+      render(i);
+    }
+    setPhase("play");
+    setMode(false, true);
+    select(0);
+    afterChange();
+    resetTimeline();
+    startLabel = "불러온 시점으로 돌아왔어요.";
+    clearPattern();
+    updateHistoryUi();
+    setStatus("마지막으로 하던 게임을 불러왔어요.<small>" + fmtTime(data.ts) + " 상태 · 처음으로를 누르면 이 시점으로 돌아와요</small>", "ok");
+  }
+
+  /* A button that asks for a second press when the action would throw away progress. */
+  function guarded(btn, needs, fn) {
+    btn.addEventListener("click", function () {
+      if (!needs()) { fn(); return; }
+      if (btn._t) { clearTimeout(btn._t); btn._t = null; btn.textContent = btn._label; fn(); return; }
+      btn._label = btn.textContent;
+      btn.textContent = "한 번 더 누르세요";
+      setStatus("지금 하던 내용이 사라져요. 계속하려면 같은 버튼을 한 번 더 누르세요.");
+      btn._t = setTimeout(function () { btn.textContent = btn._label; btn._t = null; }, 3000);
+    });
+  }
+  function hasProgress() { return phase === "play" && (count(isMine) > 0 || count(function (i) { return solved[i]; }) > 0); }
+
+  /* Events */
+  boardEl.addEventListener("focusin", function (e) {
+    var t = e.target.closest(".cell");
+    if (t) select(+t.dataset.i);
+  });
+  boardEl.addEventListener("click", function (e) {
+    var t = e.target.closest(".cell");
+    if (t) { select(+t.dataset.i); t.focus(); if (paintMode && phase === "play") paintCell(+t.dataset.i); }
+  });
+
+  boardEl.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === "KeyZ" || e.code === "KeyY")) {
+      e.preventDefault();
+      if (e.code === "KeyY" || e.shiftKey) goForward(); else goBack();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    var i = sel, r = Math.floor(i / 9), c = i % 9, n = null;
+    if (paintMode && phase === "play") {
+      if (e.code === "Digit1" || e.code === "Numpad1") { e.preventDefault(); setBrush(1); return; }
+      if (e.code === "Digit2" || e.code === "Numpad2") { e.preventDefault(); setBrush(2); return; }
+      if (e.code === "Space" || e.key === "Enter") { e.preventDefault(); paintCell(i); return; }
+      if (e.code === "Digit0" || e.code === "Numpad0" || e.key === "Backspace" || e.key === "Delete") {
+        e.preventDefault();
+        record(function () { colors[i] = 0; render(i); });
+        return;
+      }
+    }
+    var m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    if (m) { e.preventDefault(); enter(i, +m[1], phase === "play" && memoMode !== e.shiftKey); return; }
+    if (e.code === "Digit0" || e.code === "Numpad0" || e.key === "Backspace" || e.key === "Delete") { e.preventDefault(); erase(i); return; }
+    if (e.code === "KeyN" && phase === "play") { e.preventDefault(); setMode(!memoMode); return; }
+    if (e.key === "ArrowLeft") n = r * 9 + (c + 8) % 9;
+    else if (e.key === "ArrowRight") n = r * 9 + (c + 1) % 9;
+    else if (e.key === "ArrowUp") n = ((r + 8) % 9) * 9 + c;
+    else if (e.key === "ArrowDown") n = ((r + 1) % 9) * 9 + c;
+    if (n !== null) { e.preventDefault(); cells[n].focus(); }
+  });
+
+  padEl.addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b) return;
+    if (b === eraseBtn) erase(sel);
+    else enter(sel, +b.dataset.d, phase === "play" && memoMode);
+    cells[sel].focus();
+  });
+
+  document.getElementById("modeNum").addEventListener("click", function () { setMode(false); cells[sel].focus(); });
+  document.getElementById("modeMemo").addEventListener("click", function () { setMode(true); cells[sel].focus(); });
+  document.getElementById("modeColor").addEventListener("click", function () { setPaint(true); cells[sel].focus(); });
+  document.getElementById("brushA").addEventListener("click", function () { setBrush(1); });
+  document.getElementById("brushB").addEventListener("click", function () { setBrush(2); });
+  document.getElementById("brushOff").addEventListener("click", function () { setBrush(0); });
+  document.getElementById("focusSel").addEventListener("change", function (e) { focusByHint = false; setFocus(+e.target.value); });
+  document.getElementById("clearColors").addEventListener("click", function () {
+    record(function () { for (var i = 0; i < 81; i++) { colors[i] = 0; render(i); } });
+    setStatus("칠한 색을 모두 지웠어요. 숫자와 메모는 그대로예요.");
+  });
+  document.getElementById("clearNotesBtn").addEventListener("click", function () {
+    record(function () {
+      for (var i = 0; i < 81; i++) { notes[i] = 0; render(i); }
+      refreshPad();
+    });
+    setStatus("메모를 모두 지웠어요. 입력한 숫자는 그대로예요.");
+  });
+
+  mainBtn.addEventListener("click", function () { if (phase === "setup") { record(startGame); if (phase === "play") { startIdx = cursor; updateHistoryUi(); } } });
+  solveBtn.addEventListener("click", recorded(onSolve));
+  guarded(document.getElementById("newBtn"), hasProgress, newGame);
+  guarded(document.getElementById("loadBtn"), hasProgress, loadGame);
+  document.getElementById("undoBtn").addEventListener("click", function () {
+    record(function () { stripSolved(); afterChange(); });
+    setStatus("풀이로 채워진 칸을 지웠어요. 문제 숫자와 내가 채운 답, 메모는 그대로예요.");
+  });
+  document.getElementById("mineBtn").addEventListener("click", function () {
+    record(function () {
+      for (var i = 0; i < 81; i++) if (isMine(i)) { vals[i] = 0; render(i); }
+      afterChange();
+    });
+    setStatus("내가 채운 답을 지웠어요. 문제 숫자는 그대로예요.");
+  });
+  guarded(document.getElementById("redoBtn"), hasProgress, recorded(function () {
+    for (var i = 0; i < 81; i++) {
+      if (!given[i]) vals[i] = 0;
+      solved[i] = false; notes[i] = 0; colors[i] = 0; render(i);
+    }
+    setPhase("setup");
+    afterChange();
+    setStatus("문제 만들기로 돌아왔어요. 문제 숫자를 고친 뒤 게임 시작을 누르세요.");
+  }));
+  guarded(document.getElementById("clearBtn"), function () { return hasProgress() || count(function (i) { return vals[i]; }) > 0; }, function () {
+    loadBoard(new Array(81).fill(0));
+    setPhase("setup");
+    afterChange();
+    resetTimeline();
+    setStatus("판을 비웠어요. 문제 숫자를 입력하거나 새 게임을 시작하세요.");
+    cells[0].focus();
+  });
+
+  /* Hint button: looks at the board as it is now and steps through the techniques it can find, one at a time. */
+  var tipState = { key: "", list: [], idx: -1 }, focusByHint = false;
+  var BOX_NAMES = ["왼쪽 위", "가운데 위", "오른쪽 위", "왼쪽 가운데", "가운데", "오른쪽 가운데", "왼쪽 아래", "가운데 아래", "오른쪽 아래"];
+  function unitLabel(u) {
+    var n = Math.floor(u / 3), t = u % 3;
+    return t === 0 ? (n + 1) + "행" : t === 1 ? (n + 1) + "열" : BOX_NAMES[n] + " 3×3 칸";
+  }
+  /* Candidates the player is working with: their own notes where they wrote any, otherwise everything the numbers on the board allow. */
+  function hintCandidates() {
+    var real = candidatesOf(vals), cand = new Array(81).fill(0);
+    for (var i = 0; i < 81; i++) if (!vals[i]) { var k = notes[i] & real[i]; cand[i] = k ? k : real[i]; }
+    return cand;
+  }
+  function truthBoard() {
+    var g = vals.map(function (v, i) { return given[i] ? v : 0; });
+    var r = solve(g, 2);
+    return r.count === 1 ? r.solution : null;
+  }
+  /* Every instance of every technique, easiest first. Singles are capped so they do not bury the rest. */
+  function gatherHints(cand, truth) {
+    var list = [], naked = [], hidden = [], used = {}, i;
+    for (i = 0; i < 81 && naked.length < 3; i++) {
+      var m = cand[i];
+      if (m && (m & (m - 1)) === 0) {
+        var dg = 31 - Math.clz32(m);
+        if (!truth || truth[i] === dg) { naked.push({ kind: "single", digit: dg, pivot: i, wings: [], elim: [] }); used[i] = true; }
+      }
+    }
+    for (var u = 0; u < 27 && hidden.length < 3; u++) {
+      for (var d = 1; d <= 9 && hidden.length < 3; d++) {
+        var bt = 1 << d, hits = [], has = false;
+        for (var q = 0; q < 9; q++) {
+          var ix = UNITS[u][q];
+          if (vals[ix] === d) { has = true; break; }
+          if (cand[ix] & bt) hits.push(ix);
+        }
+        if (!has && hits.length === 1) {
+          var c1 = hits[0], cm = cand[c1];
+          if (!used[c1] && (cm & (cm - 1)) !== 0 && (!truth || truth[c1] === d)) {
+            hidden.push({ kind: "hidden", digit: d, pivot: c1, unit: u, wings: [], elim: [] });
+            used[c1] = true;
+          }
+        }
+      }
+    }
+    list = naked.concat(hidden);
+    ["x", "xy", "xyz", "color"].forEach(function (kind) {
+      var seen = {};
+      var pats = findPatterns(kind, cand, true).filter(function (pt) {
+        return !truth || pt.elim.every(function (j) { return truth[j] !== pt.digit; });
+      });
+      pats.sort(function (a, b) { return b.elim.length - a.elim.length; });
+      var added = 0;
+      pats.forEach(function (pt) {
+        var sig = pt.digit + ":" + pt.elim.slice().sort(function (a, b) { return a - b; }).join(",");
+        if (seen[sig] || added >= 5) return;
+        seen[sig] = true;
+        added++;
+        list.push(pt);
+      });
+    });
+    return list;
+  }
+
+  document.getElementById("tipBtn").addEventListener("click", function () {
+    if (phase !== "play") return;
+    if (markConflicts()) { setStatus("같은 숫자가 겹쳐 있어요. 빨갛게 표시된 칸을 먼저 고쳐 주세요.", "err"); return; }
+    var key = vals.join("") + "|" + notes.join(",");
+    if (key !== tipState.key) {
+      var truth = truthBoard();
+      if (truth) {
+        for (var i = 0; i < 81; i++) {
+          if (vals[i] && vals[i] !== truth[i]) { setStatus("입력한 숫자 중에 틀린 칸이 있어서 힌트를 정확히 줄 수 없어요. 정답 확인으로 확인해 보세요.", "err"); return; }
+        }
+      }
+      tipState = { key: key, list: gatherHints(hintCandidates(), truth), idx: -1 };
+    }
+    var n = tipState.list.length;
+    if (!n) {
+      showPattern = false;
+      paintPattern();
+      setStatus("지금 판에서 찾을 수 있는 기법이 없어요. 단독 후보부터 컬러링까지 찾아봤어요. 페어나 포인팅 같은 기법은 아직 찾지 않아요.");
+      return;
+    }
+    tipState.idx = (tipState.idx + 1) % (n + 1);
+    if (tipState.idx === n) {
+      showPattern = false;
+      paintPattern();
+      setStatus("힌트를 닫았어요. 다시 누르면 처음부터 보여줘요.");
+      return;
+    }
+    var h = tipState.list[tipState.idx];
+    pattern = adoptPattern(h);
+    if (h.kind === "color") { setFocus(h.digit); focusByHint = true; }
+    else if (focusByHint) { setFocus(0); focusByHint = false; }
+    showPattern = true;
+    paintPattern();
+    setStatus("힌트 " + (tipState.idx + 1) + "/" + n + " · " + describePattern(h));
+  });
+
+  wingBtns.forEach(function (btn) { guarded(btn, hasProgress, function () { runPractice(btn.dataset.wing); }); });
+  hintBtn.addEventListener("click", function () {
+    if (!practiceKind) return;
+    if (showPattern) { showPattern = false; paintPattern(); return; }
+    var alive = pattern && pattern.elimAll && pattern.kind === practiceKind && pattern.elimAll.some(function (i) { return aliveCell(pattern, i); });
+    if (alive) {
+      pattern.elim = pattern.elimAll.filter(function (i) { return aliveCell(pattern, i); });
+    } else {
+      var pats = livePatterns();
+      if (!pats.length) {
+        pattern = null;
+        showPattern = false;
+        paintPattern();
+        setStatus("지금 판에서 더 찾을 수 있는 " + KIND_NAME[practiceKind] + " 패턴이 없어요. 후보를 잘못 지웠다면 뒤로 돌아가 보거나 연습 문제를 새로 만들어 보세요.");
+        return;
+      }
+      pattern = adoptPattern(pats[Math.floor(Math.random() * pats.length)]);
+    }
+    if (practiceKind === "color") setFocus(pattern.digit);
+    showPattern = true;
+    paintPattern();
+    setStatus(describePattern(pattern));
+  });
+
+  loadBoard(new Array(81).fill(0));
+  setPhase("setup");
+  select(0);
+  resetTimeline();
+})();
+</script>
+</body>
+</html>
